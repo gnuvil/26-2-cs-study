@@ -1,0 +1,52 @@
+"""Pydantic models: the shapes of request and response bodies.
+
+FastAPI validates incoming JSON against these (bad input -> 422 error)
+and uses them to build the /docs page.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SourceType = Literal["manual", "upload", "url", "collect"]
+
+MAX_TITLE_LENGTH = 200
+MAX_CONTENT_LENGTH = 1_000_000  # characters, roughly 1-3 MB of text
+PREVIEW_LENGTH = 200
+
+
+class DocumentCreate(BaseModel):
+    # Strip surrounding spaces first, so "   " counts as empty and is rejected.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=MAX_TITLE_LENGTH, examples=["검색엔진 만들기"])
+    content: str = Field(
+        min_length=1, max_length=MAX_CONTENT_LENGTH, examples=["FastAPI와 SQLite로 검색엔진을 만든다."]
+    )
+
+
+class Document(BaseModel):
+    id: int
+    title: str
+    content: str
+    source_type: SourceType
+    source_url: str | None
+    created_at: str  # UTC, "YYYY-MM-DD HH:MM:SS"
+
+
+class DocumentSummary(BaseModel):
+    """List item: a short preview instead of the full content."""
+
+    id: int
+    title: str
+    preview: str
+    source_type: SourceType
+    source_url: str | None
+    created_at: str
+
+
+class DocumentPage(BaseModel):
+    items: list[DocumentSummary]
+    total: int
+    limit: int
+    offset: int

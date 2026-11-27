@@ -524,6 +524,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi", extra = ["standard"] },
+    { name = "pydantic-settings" },
 ]
 
 [package.dev-dependencies]
@@ -532,7 +533,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "fastapi", extras = ["standard"], specifier = ">=0.162.5" }]
+requires-dist = [
+    { name = "fastapi", extras = ["standard"], specifier = ">=0.162.5" },
+    { name = "pydantic-settings", specifier = ">=2.16.3" },
+]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]

@@ -1,6 +1,22 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
-app = FastAPI(title="gnuvil", version="0.1.0")
+from lym_gnuvil.config import get_settings
+from lym_gnuvil.db import init_db
+from lym_gnuvil.routers import documents
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # Runs once when the server starts (before the first request).
+    init_db(get_settings().db_path)
+    yield
+
+
+app = FastAPI(title="gnuvil", version="0.1.0", lifespan=lifespan)
+app.include_router(documents.router)
 
 
 @app.get("/")
