@@ -49,6 +49,12 @@ def get_document(conn: sqlite3.Connection, document_id: int) -> Document | None:
     return Document(**row) if row else None
 
 
+def find_by_source_url(conn: sqlite3.Connection, source_url: str) -> int | None:
+    """Return the id of the document saved from this URL, if any."""
+    row = conn.execute("SELECT id FROM documents WHERE source_url = ?", (source_url,)).fetchone()
+    return row["id"] if row else None
+
+
 def list_documents(conn: sqlite3.Connection, limit: int, offset: int) -> DocumentPage:
     total = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
     rows = conn.execute(

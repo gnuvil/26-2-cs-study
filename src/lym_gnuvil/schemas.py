@@ -6,7 +6,7 @@ and uses them to build the /docs page.
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 SourceType = Literal["manual", "upload", "url", "collect"]
 
@@ -22,6 +22,15 @@ class DocumentCreate(BaseModel):
     title: str = Field(min_length=1, max_length=MAX_TITLE_LENGTH, examples=["검색엔진 만들기"])
     content: str = Field(
         min_length=1, max_length=MAX_CONTENT_LENGTH, examples=["FastAPI와 SQLite로 검색엔진을 만든다."]
+    )
+
+
+class DocumentFromURL(BaseModel):
+    # HttpUrl rejects non-URLs and normalizes the rest (e.g. Korean domain
+    # names are converted to their ASCII "punycode" form).
+    url: HttpUrl = Field(examples=["https://ko.wikipedia.org/wiki/검색_엔진"])
+    title: str | None = Field(
+        default=None, max_length=MAX_TITLE_LENGTH, description="비워 두면 페이지 제목을 사용합니다."
     )
 
 

@@ -10,3 +10,16 @@ def normalize(text: str) -> str:
     other in search, so everything is converted to NFC.
     """
     return unicodedata.normalize("NFC", text)
+
+
+def decode_bytes(data: bytes) -> str:
+    """Turn raw bytes from a file or web page into text.
+
+    Tries UTF-8 first (with or without the BOM some editors add), then CP949,
+    the Korean encoding still common in Windows Notepad files and older Korean
+    sites (it's a superset of EUC-KR). Raises UnicodeDecodeError if neither fits.
+    """
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp949")

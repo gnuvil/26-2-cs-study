@@ -40,10 +40,20 @@ docker compose down            # 중지 (데이터 볼륨은 유지)
 |---|---|---|---|
 | GET | `/health` | 상태 확인 | |
 | POST | `/documents` | 문서 등록 `{title, content}` | ✅ |
+| POST | `/documents/upload` | `.txt`/`.md` 파일 업로드 (1MB 이하, UTF-8 또는 CP949) | ✅ |
+| POST | `/documents/from-url` | 웹 페이지 본문만 뽑아 등록 `{url, title?}` | ✅ |
 | GET | `/documents?limit=20&offset=0` | 목록 (최신순) | |
 | GET | `/documents/{id}` | 상세 | |
 | DELETE | `/documents/{id}` | 삭제 | ✅ |
 | GET | `/search?q=...&limit=10&offset=0` | 검색 (관련도순, 매칭 부분 `<mark>` 표시) | |
+
+### URL 등록 규칙
+
+- `http`/`https`, 기본 포트(80/443)만 허용. 사설·내부망 주소(`localhost`, `192.168.x.x`, `169.254.x.x` 등)는 거부합니다 (SSRF 방지, 리다이렉트도 매번 검사).
+- 사이트의 `robots.txt`를 따릅니다 (User-agent 이름: `gnuvil`).
+- 페이지는 5MB, 10초 이내여야 하고 HTML/텍스트만 받습니다.
+- 같은 URL은 한 번만 저장됩니다 (`#` 뒤 부분은 무시).
+- JavaScript로 내용을 그리는 사이트는 본문이 비어 보여 등록되지 않을 수 있습니다.
 
 ### 검색 규칙
 

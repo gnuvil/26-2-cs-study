@@ -361,7 +361,7 @@ Guacamole 화면에서 직접 코드를 짜면 입력 지연·복사 붙여넣�
 | **M0** 환경 정리 ✅ | 3절 정리, `src/lym_gnuvil` 구조, Dockerfile(uv), compose, `/health` | 로컬 `uv run fastapi dev src/lym_gnuvil/main.py`로 서버 뜸, `docker compose up`으로도 뜸 | uv, 패키지 구조, 도커 기초 |
 | **M1** 문서 저장 ✅ | SQLite 스키마, 문서 CRUD API, 관리자 비밀번호 | `/docs`에서 문서 등록·조회·삭제, 비밀번호 없으면 등록 거부 | SQL, FastAPI 라우터, Pydantic, 인증 기초 |
 | **M2** 검색 ✅ | FTS5 trigram, 트리거, BM25, 하이라이트, 짧은 검색어 대체 | 한·영 섞인 문서 10개 넣고 `검색`, `검색엔진`, `AI`, `python` 모두 찾아짐 | 전문 검색 원리, 역색인 |
-| **M3** 업로드·URL 등록 | 파일 업로드, URL fetch + 본문추출 + SSRF 차단 | 블로그 URL은 본문만 깔끔히 저장, `http://localhost`는 거부 | httpx, 파일 처리, 보안 기초 |
+| **M3** 업로드·URL 등록 ✅ | 파일 업로드, URL fetch + 본문추출 + SSRF 차단 | 블로그 URL은 본문만 깔끔히 저장, `http://localhost`는 거부 | httpx, 파일 처리, 보안 기초 |
 | **M4** 키워드 수집 | provider 구조, Wikipedia, job/후보, accept | 키워드 → 후보 목록 → 선택 → 검색됨 | 백그라운드 작업, 외부 API, 인터페이스 설계 |
 | **M5** 화면 | 검색, 결과, 문서 등록, 수집 후보 선택 화면 (Jinja2 + htmx) | 브라우저만으로 전 기능 사용 | HTML, Jinja2 템플릿, htmx |
 | **M6** 서버 배포 | Debian 서버에 배포, 볼륨, 재시작 정책, 접속 확인 | 서버 주소로 접속해 검색·수집 동작 | 실제 배포, 운영 기초 |
@@ -392,6 +392,7 @@ Guacamole 화면에서 직접 코드를 짜면 입력 지연·복사 붙여넣�
 | 2026-11-26 | M0 완료. DB 저장 위치는 이름 있는 도커 볼륨 `gnuvil-data`, 컨테이너는 root가 아닌 `app` 사용자로 실행 |
 | 2026-11-27 | M1 완료. 관리자 인증은 HTTP Basic(아이디 `admin`, 비밀번호는 `GNUVIL_ADMIN_PASSWORD`). 비밀번호 미설정·빈 값이면 쓰기 전부 거부(503). 설정은 pydantic-settings로 환경변수/`.env`에서 읽음 |
 | 2026-11-27 | M2 완료. 검색어는 띄어쓰기 단위 AND. 3글자 이상은 FTS5 trigram + BM25(제목 가중치 5배), 2글자 이하는 LIKE 대체. 저장·검색 시 유니코드 NFC 정규화(macOS 자모 분리 대비). 하이라이트(snippet)는 FTS 내장 `snippet()` 대신 파이썬에서 생성: 문서 내용을 먼저 HTML 이스케이프한 뒤 `<mark>`만 추가(XSS 방지) |
+| 2026-11-27 | M3 완료. 업로드는 .txt/.md/.markdown, 1MB, UTF-8→CP949 순으로 해석. URL 등록은 http/https·포트 80/443만, 모든 리다이렉트 단계에서 공인 IP인지 검사(SSRF), 5MB·10초 제한, robots.txt 준수(RFC 9309: 4xx는 허용, 5xx·접속 실패는 금지). 본문 50자 미만이면 거부(JS로 그리는 페이지 대비). 중복 판단은 # 제거한 URL과 리다이렉트 후 최종 URL 둘 다. 알려진 한계: DNS rebinding 미대응 |
 
 ---
 
