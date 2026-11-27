@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from lym_gnuvil.config import get_settings
 from lym_gnuvil.db import init_db
-from lym_gnuvil.routers import documents
+from lym_gnuvil.routers import documents, search
 
 
 @asynccontextmanager
@@ -17,6 +17,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="gnuvil", version="0.1.0", lifespan=lifespan)
 app.include_router(documents.router)
+app.include_router(search.router)
 
 
 @app.get("/")

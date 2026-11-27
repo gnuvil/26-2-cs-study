@@ -7,6 +7,7 @@ Every function takes an open connection, so tests and future callers
 import sqlite3
 
 from lym_gnuvil.schemas import PREVIEW_LENGTH, Document, DocumentPage, DocumentSummary, SourceType
+from lym_gnuvil.text import normalize
 
 
 class DuplicateSourceURLError(Exception):
@@ -20,6 +21,7 @@ def create_document(
     source_type: SourceType = "manual",
     source_url: str | None = None,
 ) -> Document:
+    title, content = normalize(title), normalize(content)
     try:
         # `with conn:` wraps the block in a transaction: commit on success,
         # rollback if an exception escapes.

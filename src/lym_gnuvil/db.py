@@ -16,6 +16,36 @@ CREATE TABLE IF NOT EXISTS documents (
     source_url  TEXT UNIQUE,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Full-text search index over documents.
+-- content='documents': the index doesn't keep its own copy of the text; it
+--   reads from the documents table (rowid = documents.id). Saves space, but
+--   we must tell it about every change ourselves -> the triggers below.
+-- tokenize='trigram': index every 3-character chunk ("검색엔진은" ->
+--   "검색엔", "색엔진", "엔진은"), so any substring of 3+ characters matches,
+--   regardless of Korean particles. Case-insensitive for English.
+CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
+    title, content,
+    content='documents', content_rowid='id',
+    tokenize='trigram'
+);
+
+-- Triggers: SQL that SQLite runs automatically after each change to
+-- documents, keeping the index in sync without any Python code.
+CREATE TRIGGER IF NOT EXISTS documents_ai AFTER INSERT ON documents BEGIN
+    INSERT INTO documents_fts (rowid, title, content) VALUES (new.id, new.title, new.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS documents_ad AFTER DELETE ON documents BEGIN
+    INSERT INTO documents_fts (documents_fts, rowid, title, content)
+    VALUES ('delete', old.id, old.title, old.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS documents_au AFTER UPDATE ON documents BEGIN
+    INSERT INTO documents_fts (documents_fts, rowid, title, content)
+    VALUES ('delete', old.id, old.title, old.content);
+    INSERT INTO documents_fts (rowid, title, content) VALUES (new.id, new.title, new.content);
+END;
 """
 
 
@@ -38,9 +68,20 @@ def init_db(db_path: Path) -> None:
         # WAL lets readers (search) keep working while a writer (collector) writes.
         # It is stored in the DB file, so setting it once is enough.
         conn.execute("PRAGMA journal_mode = WAL")
+        had_index = _table_exists(conn, "documents_fts")
         conn.executescript(SCHEMA)
+        if not had_index:
+            # A DB created before the index existed (M1) already has documents
+            # that the triggers never saw. 'rebuild' re-reads them all.
+            with conn:
+                conn.execute("INSERT INTO documents_fts (documents_fts) VALUES ('rebuild')")
     finally:
         conn.close()
+
+
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
+    return row is not None
 
 
 def get_db(settings: Annotated[Settings, Depends(get_settings)]) -> Iterator[sqlite3.Connection]:

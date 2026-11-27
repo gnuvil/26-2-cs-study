@@ -50,3 +50,22 @@ class DocumentPage(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class SearchHit(BaseModel):
+    id: int
+    title: str
+    # Short excerpt around the first match, as *already-escaped* HTML with
+    # matches wrapped in <mark>. Safe to insert into a page as-is.
+    snippet: str
+    source_type: SourceType
+    source_url: str | None
+    created_at: str
+
+
+class SearchResult(BaseModel):
+    query: str
+    total: int
+    limit: int
+    offset: int
+    results: list[SearchHit]
