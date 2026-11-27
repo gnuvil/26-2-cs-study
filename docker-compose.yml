@@ -1,0 +1,17 @@
+services:
+  web:
+    build: .
+    image: gnuvil:latest
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - gnuvil-data:/code/data
+    restart: unless-stopped
+
+volumes:
+  # Named volume: survives `docker compose down` and image rebuilds.
+  # Removed only by `docker compose down -v`.
+  gnuvil-data:

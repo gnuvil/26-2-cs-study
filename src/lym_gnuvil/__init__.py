@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from lym-gnuvil!")
+"""gnuvil: a personal search engine over saved documents."""
