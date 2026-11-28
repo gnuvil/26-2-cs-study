@@ -1,0 +1,33 @@
+{% extends "admin_base.html" if admin_view else "base.html" %}
+
+{% block title %}{{ doc.title }} - gnuvil{% endblock %}
+
+{% block content %}
+<article class="document">
+  <h1>{{ doc.title }}</h1>
+  <p class="meta">
+    <span class="badge">{{ SOURCE_LABELS[doc.source_type] }}</span>
+    <span>{{ doc.created_at | kst }}</span>
+    {% if doc.source_url %}
+      <a href="{{ doc.source_url }}" target="_blank" rel="noopener noreferrer nofollow">원문: {{ doc.source_url | host }}</a>
+    {% endif %}
+  </p>
+
+  {% if doc.source_url and (doc.source_url | host).endswith(".wikipedia.org") %}
+  <p class="notice">
+    이 글은 위키백과의 「<a href="{{ doc.source_url }}" target="_blank" rel="noopener">{{ doc.title }}</a>」 문서를 가져온 것이며,
+    <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ko" target="_blank" rel="license noopener">CC BY-SA 4.0</a> 라이선스를 따릅니다.
+  </p>
+  {% endif %}
+
+  {#- white-space: pre-wrap (in CSS) keeps the text's line breaks. -#}
+  <div class="content">{{ doc.content }}</div>
+
+  {% if doc.content_truncated %}
+  <p class="notice">
+    다른 사람이 쓴 글이라 앞부분만 보여 줍니다.
+    <a href="{{ doc.source_url }}" target="_blank" rel="noopener noreferrer nofollow">원문에서 전체 읽기 →</a>
+  </p>
+  {% endif %}
+</article>
+{% endblock %}

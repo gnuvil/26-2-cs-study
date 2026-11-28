@@ -1,0 +1,4 @@
+<p class="flash {{ 'ok' if ok else 'error' }}" role="status">
+  {{ message }}
+  {% if doc %}<a href="/admin/doc/{{ doc.id }}">「{{ doc.title }}」 보기</a>{% endif %}
+</p>

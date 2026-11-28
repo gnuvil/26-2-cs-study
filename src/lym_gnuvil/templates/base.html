@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}gnuvil{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
+  {#- By default htmx ignores 4xx/5xx responses. We want our error messages
+      (e.g. "이미 저장된 주소입니다") to show up, so swap those too — but still
+      flag them as errors, so forms aren't cleared after a failed save. -#}
+  <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/">gnuvil</a>
+    <nav>
+      {% block nav %}
+      <a href="/">검색</a>
+      <a href="/admin/">관리</a>
+      {% endblock %}
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    저장한 문서만 검색하는 개인 검색엔진 · 위키백과에서 가져온 글은 <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ko" rel="license noopener" target="_blank">CC BY-SA 4.0</a>
+  </footer>
+</body>
+</html>

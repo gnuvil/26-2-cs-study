@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+
+{% block nav %}
+<a href="/">검색</a>
+<a href="/admin/" {% if nav == "documents" %}aria-current="page"{% endif %}>문서</a>
+<a href="/admin/add" {% if nav == "add" %}aria-current="page"{% endif %}>등록</a>
+<a href="/admin/collect" {% if nav == "collect" %}aria-current="page"{% endif %}>수집</a>
+{% endblock %}

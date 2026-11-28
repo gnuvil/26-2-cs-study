@@ -1,0 +1,36 @@
+{% extends "admin_base.html" %}
+
+{% block title %}문서 관리 - gnuvil{% endblock %}
+
+{% block content %}
+<h1>문서 {{ page.total }}개</h1>
+
+{% if page.items %}
+<table class="doc-table">
+  <thead><tr><th>제목</th><th>출처</th><th>등록</th><th></th></tr></thead>
+  <tbody>
+  {% for doc in page.items %}
+    <tr>
+      <td><a href="/admin/doc/{{ doc.id }}">{{ doc.title }}</a></td>
+      <td><span class="badge">{{ SOURCE_LABELS[doc.source_type] }}</span>
+          {% if doc.source_url %}<small>{{ doc.source_url | host }}</small>{% endif %}</td>
+      <td><small>{{ doc.created_at | kst }}</small></td>
+      <td>
+        {#- hx-confirm asks first; the empty response then replaces this row. -#}
+        <button class="danger small" hx-delete="/admin/ui/documents/{{ doc.id }}"
+                hx-confirm="「{{ doc.title }}」 문서를 삭제할까요?"
+                hx-target="closest tr" hx-swap="outerHTML">삭제</button>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<nav class="pager">
+  {% if page.offset > 0 %}<a href="/admin/?offset={{ [page.offset - page_size, 0] | max }}">← 이전</a>{% endif %}
+  {% if page.offset + page.items | length < page.total %}<a href="/admin/?offset={{ page.offset + page_size }}">다음 →</a>{% endif %}
+</nav>
+{% else %}
+<p class="hint">아직 문서가 없습니다. <a href="/admin/add">문서를 등록</a>하거나 <a href="/admin/collect">키워드로 수집</a>해 보세요.</p>
+{% endif %}
+{% endblock %}

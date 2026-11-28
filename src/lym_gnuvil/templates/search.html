@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title %}{% if q %}{{ q }} - {% endif %}gnuvil{% endblock %}
+
+{% block content %}
+<form class="search-form" action="/" method="get" role="search">
+  {#- Without JavaScript: pressing Enter submits the form to /?q=...
+      With htmx: typing (after a 300 ms pause) fetches /ui/search and
+      replaces only #results, without reloading the page. -#}
+  <input type="search" name="q" value="{{ q }}" placeholder="저장한 문서에서 검색" aria-label="검색어"
+         maxlength="200" autofocus autocomplete="off"
+         hx-get="/ui/search" hx-trigger="input changed delay:300ms, search"
+         hx-target="#results" hx-indicator=".search-form">
+  <button type="submit">검색</button>
+</form>
+
+<div id="results">
+  {% include "_results.html" %}
+</div>
+{% endblock %}

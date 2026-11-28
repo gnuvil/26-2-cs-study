@@ -1,0 +1,26 @@
+{#- Search results. `more` = this is a "더 보기" page appended below earlier ones. -#}
+{% if not q %}
+  <p class="hint">저장된 문서 {{ document_count }}개에서 검색합니다. 띄어쓰기로 나눈 단어가 모두 들어간 문서를 찾습니다.</p>
+{% elif result.total == 0 %}
+  <p class="hint">‘{{ q }}’에 해당하는 문서가 없습니다.</p>
+{% else %}
+  {% if not more %}<p class="count">{{ result.total }}건</p>{% endif %}
+  {% for hit in result.results %}
+  <article class="hit">
+    <h2><a href="/doc/{{ hit.id }}">{{ hit.title }}</a></h2>
+    {#- snippet is built by services/search.make_snippet: the document text is
+        HTML-escaped there and only our own <mark> tags are added, so it's
+        safe to insert without escaping again. -#}
+    <p class="snippet">{{ hit.snippet | safe }}</p>
+    <p class="meta">
+      <span class="badge">{{ SOURCE_LABELS[hit.source_type] }}</span>
+      {% if hit.source_url %}<span>{{ hit.source_url | host }}</span>{% endif %}
+      <span>{{ hit.created_at | kst }}</span>
+    </p>
+  </article>
+  {% endfor %}
+  {% if next_offset %}
+  <button class="more" hx-get="/ui/search?q={{ q | urlencode }}&offset={{ next_offset }}"
+          hx-target="this" hx-swap="outerHTML">더 보기</button>
+  {% endif %}
+{% endif %}
