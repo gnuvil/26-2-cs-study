@@ -36,7 +36,7 @@ def extract(page: FetchedPage) -> ExtractedPage:
         try:
             text = decode_bytes(page.body)
         except UnicodeDecodeError as exc:
-            raise ExtractionError("Could not read the text encoding.") from exc
+            raise ExtractionError("글자 인코딩을 읽을 수 없습니다.") from exc
         first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
         return _finish(title=first_line, text=text, description=None, url=page.url)
 
@@ -55,7 +55,7 @@ def extract(page: FetchedPage) -> ExtractedPage:
         # Often a site that builds its page with JavaScript: the HTML we get
         # is an empty shell, and only a real browser would see the content.
         raise ExtractionError(
-            "Could not find the main text of this page (it may need JavaScript to show its content)."
+            "페이지에서 본문을 찾지 못했습니다. JavaScript로 내용을 그리는 사이트일 수 있습니다."
         )
     return _finish(title=doc.title or "", text=doc.text, description=doc.description, url=page.url)
 
@@ -64,7 +64,7 @@ def _finish(title: str, text: str, description: str | None, url: str) -> Extract
     title = normalize(title).strip() or title_from_url(url)
     text = normalize(text).strip()
     if not text:
-        raise ExtractionError("The page has no text.")
+        raise ExtractionError("페이지에 글이 없습니다.")
     return ExtractedPage(
         title=title[:MAX_TITLE_LENGTH],
         text=text[:MAX_CONTENT_LENGTH],

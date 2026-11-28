@@ -16,6 +16,7 @@ class FakeWeb:
         # host -> addresses; hosts not listed resolve to PUBLIC_IP
         self.dns: dict[str, list[str]] = {}
         self.requested: list[str] = []
+        self.slept: list[float] = []  # waits the fetcher asked for (no real waiting in tests)
 
     def html(self, url: str, body: str, status: int = 200, encoding: str = "utf-8") -> None:
         self.pages[url] = httpx.Response(
@@ -45,7 +46,7 @@ class FakeWeb:
 
     def fetcher(self) -> Fetcher:
         client = httpx.Client(transport=httpx.MockTransport(self._handle))
-        return Fetcher(client, resolve=self.resolve)
+        return Fetcher(client, resolve=self.resolve, sleep=self.slept.append)
 
 
 ARTICLE_HTML = """<html><head><title>블로그 | 검색엔진 만들기 기록</title>

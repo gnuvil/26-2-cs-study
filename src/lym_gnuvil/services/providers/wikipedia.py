@@ -1,10 +1,14 @@
 """Collect pages from Wikipedia through its official API (MediaWiki Action API).
 
-Two kinds of calls:
-1. search: one request returns the top N articles with their intro text
-2. full text: one request per article (the API gives full plain text for only
-   one page per request), made one after another, never in parallel, as
-   Wikipedia's API etiquette asks.
+- collect(): ONE search request returns the top N articles with their intro
+  text, which is enough for titles and summaries.
+- fetch_content(): one request per article for its full plain text (the API
+  returns full text for only one page per request). Called only for the
+  pages the user picks.
+
+Rate limits (Wikimedia, since 2026): 10 requests/minute for clients that
+don't give contact details in their User-Agent, 200/minute for those that
+do. Requests are therefore spaced out, much more so when unidentified.
 """
 
 import time
@@ -14,7 +18,8 @@ from lym_gnuvil.services.fetcher import Fetcher
 from lym_gnuvil.services.providers.base import FoundPage
 from lym_gnuvil.text import normalize, summarize
 
-REQUEST_INTERVAL = 0.2  # seconds between requests, to be gentle with the API
+REQUEST_INTERVAL = 0.3  # seconds between requests with contact details (≤ 200/min)
+UNIDENTIFIED_INTERVAL = 6.5  # without (≤ 10/min)
 
 
 class WikipediaProvider:
@@ -23,32 +28,47 @@ class WikipediaProvider:
     def __init__(self, fetcher: Fetcher, language: str = "ko", interval: float | None = None):
         self.fetcher = fetcher
         self.api_url = f"https://{language}.wikipedia.org/w/api.php"
-        # Read the module constant at call time (not as a default argument)
-        # so tests can set it to 0.
-        self.interval = REQUEST_INTERVAL if interval is None else interval
+        # Read the module constants at call time (not as default arguments)
+        # so tests can set them to 0.
+        if interval is None:
+            interval = REQUEST_INTERVAL if fetcher.identified else UNIDENTIFIED_INTERVAL
+        self.interval = interval
+        self._last_request: float | None = None
 
     def collect(self, keyword: str, max_results: int) -> list[FoundPage]:
         found: list[FoundPage] = []
         for page in self._search(keyword, max_results):
-            time.sleep(self.interval)
-            content = self._full_text(page["pageid"]) or page.get("extract", "")
-            content = normalize(content).strip()
-            if not content:
-                continue
-            intro = normalize(page.get("extract") or content)
+            intro = normalize(page.get("extract") or "").strip()
             found.append(
                 FoundPage(
                     url=page["fullurl"],
                     title=normalize(page["title"])[:MAX_TITLE_LENGTH],
-                    summary=summarize(intro),
-                    content=content[:MAX_CONTENT_LENGTH],
+                    summary=summarize(intro) if intro else "(요약 없음)",
+                    preview=intro[:MAX_CONTENT_LENGTH],
                 )
             )
         return found
 
+    def fetch_content(self, url: str, title: str) -> str:
+        # Look the page up by its title (the API normalizes it the same way
+        # the search results did), so we don't need to store page ids.
+        data = self._call(
+            {
+                "action": "query",
+                "format": "json",
+                "formatversion": 2,
+                "titles": title,
+                "prop": "extracts",
+                "explaintext": 1,
+                "exsectionformat": "plain",  # section titles without "== ... =="
+            }
+        )
+        pages = data.get("query", {}).get("pages", [])
+        text = pages[0].get("extract", "") if pages else ""
+        return normalize(text).strip()[:MAX_CONTENT_LENGTH]
+
     def _search(self, keyword: str, max_results: int) -> list[dict]:
-        data = self.fetcher.get_json(
-            self.api_url,
+        data = self._call(
             {
                 "action": "query",
                 "format": "json",
@@ -64,7 +84,7 @@ class WikipediaProvider:
                 "exlimit": "max",
                 "inprop": "url",  # include each page's full URL
                 "ppprop": "disambiguation",
-            },
+            }
         )
         # No matches -> the response has no "query" key at all.
         pages = data.get("query", {}).get("pages", [])
@@ -73,18 +93,13 @@ class WikipediaProvider:
         # The API doesn't return pages in rank order; "index" is the rank.
         return sorted(articles, key=lambda p: p.get("index", 0))
 
-    def _full_text(self, page_id: int) -> str:
-        data = self.fetcher.get_json(
-            self.api_url,
-            {
-                "action": "query",
-                "format": "json",
-                "formatversion": 2,
-                "pageids": page_id,
-                "prop": "extracts",
-                "explaintext": 1,
-                "exsectionformat": "plain",  # section titles without "== ... =="
-            },
-        )
-        pages = data.get("query", {}).get("pages", [])
-        return pages[0].get("extract", "") if pages else ""
+    def _call(self, params: dict) -> dict:
+        """One API request, at least `interval` seconds after the previous one."""
+        if self._last_request is not None:
+            wait = self.interval - (time.monotonic() - self._last_request)
+            if wait > 0:
+                time.sleep(wait)
+        try:
+            return self.fetcher.get_json(self.api_url, params)
+        finally:
+            self._last_request = time.monotonic()

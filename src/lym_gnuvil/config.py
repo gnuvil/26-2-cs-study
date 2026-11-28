@@ -21,8 +21,20 @@ class Settings(BaseSettings):
     # Which Wikipedia to collect from: "ko" -> ko.wikipedia.org, "en" -> en.wikipedia.org
     wikipedia_language: str = Field(default="ko", pattern=r"^[a-z]{2,3}(-[a-z]+)?$")
 
+    # How site operators can reach you: an email address or a URL (e.g. your
+    # GitHub repo). Added to our User-Agent. Wikimedia allows 200 API requests
+    # per minute with it, only 10 without. Optional, but recommended.
+    contact: str | None = Field(default=None, max_length=200, pattern=r"^[^()\r\n;]+$")
+
     # Password for write endpoints. When unset, all writes are refused.
     admin_password: SecretStr | None = None
+
+    @field_validator("contact", mode="before")
+    @classmethod
+    def _blank_contact_means_unset(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @field_validator("admin_password", mode="before")
     @classmethod

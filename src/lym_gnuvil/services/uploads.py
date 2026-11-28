@@ -23,15 +23,15 @@ def parse_upload(filename: str, data: bytes, title: str | None = None) -> tuple[
     extension = PurePath(name).suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
         allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
-        raise UploadError(f"Only {allowed} files are supported.", status_code=415)
+        raise UploadError(f"{allowed} 파일만 올릴 수 있습니다.", status_code=415)
     if len(data) > MAX_UPLOAD_BYTES:
-        raise UploadError("The file is larger than 1 MB.", status_code=413)
+        raise UploadError("파일이 1MB보다 큽니다.", status_code=413)
     try:
         content = normalize(decode_bytes(data)).strip()
     except UnicodeDecodeError as exc:
-        raise UploadError("Could not read the file: save it as UTF-8 text.", status_code=422) from exc
+        raise UploadError("파일을 읽을 수 없습니다. UTF-8 텍스트로 저장해 주세요.", status_code=422) from exc
     if not content:
-        raise UploadError("The file is empty.", status_code=422)
+        raise UploadError("빈 파일입니다.", status_code=422)
 
     title = normalize(title or "").strip() or _guess_title(name, extension, content)
     return title[:MAX_TITLE_LENGTH], content[:MAX_CONTENT_LENGTH]

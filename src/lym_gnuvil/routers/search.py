@@ -18,5 +18,5 @@ def search(
 ) -> SearchResult:
     """Search stored documents. Public (no password needed)."""
     if not q.strip():
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Query is blank.")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="검색어를 입력하세요.")
     return service.search(conn, q, limit=limit, offset=offset)

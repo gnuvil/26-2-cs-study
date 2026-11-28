@@ -41,6 +41,9 @@ class Document(BaseModel):
     source_type: SourceType
     source_url: str | None
     created_at: str  # UTC, "YYYY-MM-DD HH:MM:SS"
+    # True when `content` is only an excerpt: someone else's writing is not
+    # republished in full to the public (see services/documents.public_view).
+    content_truncated: bool = False
 
 
 class DocumentSummary(BaseModel):
@@ -113,7 +116,6 @@ class Candidate(BaseModel):
     url: str
     title: str
     summary: str
-    content_length: int  # characters of full text that would be saved
     status: Literal["pending", "accepted"]
     # Set when a document with this URL already exists (saved now or earlier).
     saved_document_id: int | None
@@ -134,7 +136,8 @@ class AcceptedItem(BaseModel):
 
 class SkippedItem(BaseModel):
     candidate_id: int
-    reason: Literal["not_found", "already_accepted", "already_saved"]
+    reason: Literal["not_found", "already_accepted", "already_saved", "fetch_failed", "rate_limited"]
+    message: str | None = None  # why, for fetch_failed / rate_limited
 
 
 class AcceptResult(BaseModel):

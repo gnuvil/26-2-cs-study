@@ -1,0 +1,37 @@
+{% extends "admin_base.html" %}
+
+{% block title %}키워드 수집 - gnuvil{% endblock %}
+
+{% block content %}
+<h1>키워드 수집</h1>
+
+<section class="card">
+  <p class="hint">키워드로 한국어 위키백과를 검색해 후보를 모읍니다. 요약을 보고 저장할 문서만 고르세요.</p>
+  <form class="inline" hx-post="/admin/ui/collect" hx-target="#job" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="text" name="keyword" required maxlength="100" placeholder="예: 양자컴퓨터" aria-label="키워드">
+    <label>최대 <input type="number" name="max_results" value="10" min="1" max="{{ MAX_COLLECT_RESULTS }}"> 개</label>
+    <button type="submit">수집</button>
+  </form>
+</section>
+
+{% if job %}
+  {% include "_job.html" %}
+{% else %}
+  <div id="job"></div>
+{% endif %}
+
+{% if jobs %}
+<section class="recent">
+  <h2>최근 수집</h2>
+  <ul>
+  {% for j in jobs %}
+    <li>
+      <a href="/admin/collect?job={{ j.id }}">‘{{ j.keyword }}’</a>
+      <span class="badge status-{{ j.status }}">{{ {"running": "수집 중", "done": "완료", "failed": "실패"}[j.status] }}</span>
+      <small>후보 {{ j.candidate_count }}개 · {{ j.created_at | kst }}</small>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

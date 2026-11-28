@@ -89,7 +89,7 @@ def test_redirect_is_followed(web: FakeWeb):
 def test_too_many_redirects(web: FakeWeb):
     for i in range(10):
         web.redirect(f"https://example.com/{i}", f"https://example.com/{i + 1}")
-    with pytest.raises(FetchError, match="redirects"):
+    with pytest.raises(FetchError, match="리다이렉트가 너무 많습니다"):
         web.fetcher().fetch_page("https://example.com/0")
 
 
@@ -99,7 +99,7 @@ def test_too_many_redirects(web: FakeWeb):
 def test_too_large_page_is_rejected(web: FakeWeb, monkeypatch):
     monkeypatch.setattr(fetcher_module, "MAX_BYTES", 1000)
     web.html("https://example.com/big", "<p>" + "가" * 2000 + "</p>")
-    with pytest.raises(FetchError, match="too large"):
+    with pytest.raises(FetchError, match="너무 큽니다"):
         web.fetcher().fetch_page("https://example.com/big")
 
 
@@ -107,7 +107,7 @@ def test_non_page_content_is_rejected(web: FakeWeb):
     web.pages["https://example.com/cat.png"] = httpx.Response(
         200, content=b"\x89PNG...", headers={"content-type": "image/png"}
     )
-    with pytest.raises(FetchError, match="content type"):
+    with pytest.raises(FetchError, match="웹 페이지가 아닙니다"):
         web.fetcher().fetch_page("https://example.com/cat.png")
 
 
@@ -121,7 +121,7 @@ def test_timeout_is_reported(web: FakeWeb):
         raise httpx.ReadTimeout("slow", request=request)
 
     web.pages["https://example.com/slow"] = slow
-    with pytest.raises(FetchError, match="too long"):
+    with pytest.raises(FetchError, match="너무 오래"):
         web.fetcher().fetch_page("https://example.com/slow")
 
 
@@ -174,3 +174,66 @@ def test_broken_robots_server_means_disallowed(web: FakeWeb):
     web.html("https://example.com/page", ARTICLE_HTML)
     with pytest.raises(RobotsDisallowedError):
         web.fetcher().fetch_page("https://example.com/page")
+
+
+# --- rate limits and identification ----------------------------------------
+
+from lym_gnuvil.config import Settings  # noqa: E402
+from lym_gnuvil.services.fetcher import USER_AGENT, RateLimitedError, build_user_agent  # noqa: E402
+
+
+def _api_answers(web: FakeWeb, *responses: httpx.Response) -> None:
+    queue = list(responses)
+    web.api("https://api.example.com/w/api.php", lambda request: queue.pop(0))
+
+
+def test_short_retry_after_is_waited_out_once(web: FakeWeb):
+    _api_answers(web, httpx.Response(429, headers={"retry-after": "2"}), httpx.Response(200, json={"ok": True}))
+    assert web.fetcher().get_json("https://api.example.com/w/api.php", {"a": 1}) == {"ok": True}
+    assert web.slept == [2.0]
+
+
+def test_long_retry_after_is_reported_not_waited(web: FakeWeb):
+    _api_answers(web, httpx.Response(429, headers={"retry-after": "38"}))
+    with pytest.raises(RateLimitedError, match="38초 뒤에 다시 시도하세요") as info:
+        web.fetcher().get_json("https://api.example.com/w/api.php", {"a": 1})
+    assert info.value.retry_after == 38
+    assert info.value.status_code == 429
+    assert web.slept == []
+
+
+def test_missing_retry_after_waits_five_seconds_then_gives_up(web: FakeWeb):
+    _api_answers(web, httpx.Response(503), httpx.Response(503))
+    with pytest.raises(RateLimitedError):
+        web.fetcher().get_json("https://api.example.com/w/api.php", {"a": 1})
+    assert web.slept == [5.0]  # Wikimedia: "wait at least five seconds"
+
+
+def test_user_agent_carries_contact_details(web: FakeWeb):
+    assert build_user_agent(None) == USER_AGENT
+    ua = build_user_agent("https://github.com/someone/gnuvil")
+    assert ua.startswith("gnuvil/0.1 (https://github.com/someone/gnuvil; personal learning project) httpx/")
+
+    seen = {}
+
+    def page(request):
+        seen["ua"] = request.headers["user-agent"]
+        return httpx.Response(200, text="hello", headers={"content-type": "text/plain"})
+
+    web.pages["https://example.com/ua"] = page
+    f = web.fetcher()
+    f.user_agent = ua
+    assert f.identified
+    f.fetch_page("https://example.com/ua")
+    assert seen["ua"] == ua
+
+
+@pytest.mark.parametrize(("value", "expected"), [("", None), ("   ", None), (" me@example.com ", "me@example.com")])
+def test_contact_setting_blank_means_unset(value, expected):
+    assert Settings(_env_file=None, contact=value).contact == expected
+
+
+@pytest.mark.parametrize("value", ["a(b)", "a;b", "line\nbreak"])
+def test_contact_setting_rejects_characters_that_break_the_header(value):
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, contact=value)

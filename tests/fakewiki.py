@@ -28,17 +28,29 @@ class Article:
 class FakeWikipedia:
     def __init__(self, articles: list[Article]):
         self.articles = articles
-        self.search_calls = 0
+        self.requests: list[httpx.Request] = []
         self.fail_with: int | None = None  # set to e.g. 500 to simulate an outage
+        # Simulate Wikimedia's rate limit: after this many requests, answer 429.
+        self.limit_after: int | None = None
+        self.retry_after = "38"
+
+    @property
+    def full_text_requests(self) -> list[str]:
+        return [r.url.params["titles"] for r in self.requests if "titles" in r.url.params]
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.limit_after is not None and len(self.requests) > self.limit_after:
+            return httpx.Response(
+                429, text="You are making too many requests to the API.", headers={"retry-after": self.retry_after}
+            )
         if self.fail_with:
             return httpx.Response(self.fail_with, text="error")
         params = request.url.params
         if params.get("generator") == "search":
             return self._search(params["gsrsearch"], int(params["gsrlimit"]))
-        if "pageids" in params:
-            return self._page(int(params["pageids"]))
+        if "titles" in params:
+            return self._page(params["titles"])
         return httpx.Response(400, json={"error": "unexpected request"})
 
     def _search(self, keyword: str, limit: int) -> httpx.Response:
@@ -61,11 +73,11 @@ class FakeWikipedia:
         pages.reverse()  # the real API doesn't return pages in rank order either
         return httpx.Response(200, json={"batchcomplete": True, "query": {"pages": pages}})
 
-    def _page(self, pageid: int) -> httpx.Response:
-        article = next(a for a in self.articles if a.pageid == pageid)
+    def _page(self, title: str) -> httpx.Response:
+        article = next(a for a in self.articles if a.title == title)
         return httpx.Response(
             200,
-            json={"query": {"pages": [{"pageid": pageid, "title": article.title, "extract": article.full_text}]}},
+            json={"query": {"pages": [{"pageid": article.pageid, "title": title, "extract": article.full_text}]}},
         )
 
 

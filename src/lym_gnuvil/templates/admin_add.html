@@ -1,0 +1,44 @@
+{% extends "admin_base.html" %}
+
+{% block title %}문서 등록 - gnuvil{% endblock %}
+
+{#- Each form posts with htmx and shows the result in its own .result box.
+    hx-on::after-request clears the form after a successful save. -#}
+{% block content %}
+<h1>문서 등록</h1>
+
+<section class="card">
+  <h2>웹 페이지 주소로</h2>
+  <p class="hint">본문만 뽑아서 저장합니다. 네이버 블로그는 자동으로 모바일 주소로 읽습니다.</p>
+  <form hx-post="/admin/ui/from-url" hx-target="next .result" hx-disabled-elt="find button"
+        hx-on::after-request="if (event.detail.successful) this.reset()">
+    <label>주소 <input type="url" name="url" required placeholder="https://..."></label>
+    <label>제목 <small>(비우면 페이지 제목)</small> <input type="text" name="title" maxlength="200"></label>
+    <button type="submit">가져와서 저장<span class="htmx-indicator"> …</span></button>
+  </form>
+  <div class="result" aria-live="polite"></div>
+</section>
+
+<section class="card">
+  <h2>파일 업로드</h2>
+  <p class="hint">.txt, .md 파일 · {{ max_upload_mb }}MB 이하 · UTF-8 또는 CP949(윈도우 메모장)</p>
+  <form hx-post="/admin/ui/upload" hx-encoding="multipart/form-data" hx-target="next .result"
+        hx-disabled-elt="find button" hx-on::after-request="if (event.detail.successful) this.reset()">
+    <label>파일 <input type="file" name="file" accept=".txt,.md,.markdown" required></label>
+    <label>제목 <small>(비우면 파일 이름 또는 첫 # 제목)</small> <input type="text" name="title" maxlength="200"></label>
+    <button type="submit">업로드</button>
+  </form>
+  <div class="result" aria-live="polite"></div>
+</section>
+
+<section class="card">
+  <h2>직접 입력</h2>
+  <form hx-post="/admin/ui/documents" hx-target="next .result" hx-disabled-elt="find button"
+        hx-on::after-request="if (event.detail.successful) this.reset()">
+    <label>제목 <input type="text" name="title" required maxlength="200"></label>
+    <label>본문 <textarea name="content" rows="8" required></textarea></label>
+    <button type="submit">저장</button>
+  </form>
+  <div class="result" aria-live="polite"></div>
+</section>
+{% endblock %}

@@ -16,17 +16,22 @@ connecting to the checked IP directly, which is more involved.
 import ipaddress
 import json
 import socket
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
+from fastapi import Depends
+
+from lym_gnuvil.config import Settings, get_settings
 
 USER_AGENT = "gnuvil/0.1 (personal learning project)"
 ROBOTS_AGENT = "gnuvil"  # the name robots.txt rules are matched against
+MAX_RETRY_WAIT = 5.0  # seconds: wait and retry once if asked to wait at most this long
 TIMEOUT = httpx.Timeout(10.0)
 MAX_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_REDIRECTS = 5
@@ -52,6 +57,30 @@ class RobotsDisallowedError(FetchError):
     status_code = 403
 
 
+class RateLimitedError(FetchError):
+    """The site said we sent too many requests (HTTP 429/503) and to wait."""
+
+    status_code = 429
+
+    def __init__(self, retry_after: float):
+        seconds = max(1, round(retry_after))
+        super().__init__(f"요청이 너무 많다며 사이트가 잠시 거절했습니다. {seconds}초 뒤에 다시 시도하세요.")
+        self.retry_after = retry_after
+
+
+def build_user_agent(contact: str | None) -> str:
+    """Our name tag in every request.
+
+    Wikimedia (and polite crawling in general) asks bots to include contact
+    details, so site operators can reach you instead of just blocking you.
+    Since 2026 Wikimedia allows only 10 API requests/minute without them,
+    200/minute with them.
+    """
+    if not contact:
+        return USER_AGENT
+    return f"gnuvil/0.1 ({contact}; personal learning project) httpx/{httpx.__version__}"
+
+
 @dataclass
 class FetchedPage:
     url: str  # final URL, after redirects
@@ -67,7 +96,7 @@ def resolve_host(host: str, port: int) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise FetchError(f"Could not resolve host {host!r}.") from exc
+        raise FetchError(f"주소 {host!r}를 찾을 수 없습니다.") from exc
     return [info[4][0] for info in infos]
 
 
@@ -86,27 +115,40 @@ def strip_fragment(url: str) -> str:
 
 
 class Fetcher:
-    def __init__(self, client: httpx.Client, resolve: Resolver = resolve_host):
-        # Both are passed in so tests can swap in a fake network and fake DNS.
+    def __init__(
+        self,
+        client: httpx.Client,
+        resolve: Resolver = resolve_host,
+        user_agent: str = USER_AGENT,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        # Passed in so tests can swap in a fake network, fake DNS and a fake clock.
         self.client = client
         self.resolve = resolve
+        self.user_agent = user_agent
+        self.sleep = sleep
+
+    @property
+    def identified(self) -> bool:
+        """Does our User-Agent carry contact details? (sites may allow us more)"""
+        return self.user_agent != USER_AGENT
 
     def check_url(self, url: str) -> None:
         """Raise BlockedURLError unless the URL points at a public web server."""
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https"):
-            raise BlockedURLError("Only http:// and https:// URLs are allowed.")
+            raise BlockedURLError("http:// 또는 https:// 주소만 등록할 수 있습니다.")
         if parts.username or parts.password:
-            raise BlockedURLError("URLs with a username or password are not allowed.")
+            raise BlockedURLError("아이디나 비밀번호가 들어간 주소는 등록할 수 없습니다.")
         host = parts.hostname
         if not host:
-            raise BlockedURLError("The URL has no host name.")
+            raise BlockedURLError("주소에 사이트 이름이 없습니다.")
         try:
             port = parts.port or (443 if parts.scheme == "https" else 80)
         except ValueError as exc:
-            raise BlockedURLError("The URL has an invalid port.") from exc
+            raise BlockedURLError("주소의 포트 번호가 잘못되었습니다.") from exc
         if port not in ALLOWED_PORTS:
-            raise BlockedURLError("Only the standard ports 80 and 443 are allowed.")
+            raise BlockedURLError("기본 포트(80, 443)만 허용됩니다.")
 
         try:
             # The host is an IP address itself ("127.0.0.1", "[::1]"): check it
@@ -115,21 +157,21 @@ class Fetcher:
         except ValueError:
             addresses = self.resolve(host, port)
         if not addresses:
-            raise FetchError(f"Could not resolve host {host!r}.")
+            raise FetchError(f"주소 {host!r}를 찾을 수 없습니다.")
         # *Every* address must be public: a name with one public and one
         # private address could otherwise be used to reach the private one.
         if not all(is_public_ip(a) for a in addresses):
-            raise BlockedURLError("This URL points to a private or local network address.")
+            raise BlockedURLError("내부망 또는 로컬 주소는 등록할 수 없습니다.")
 
     def fetch_page(self, url: str) -> FetchedPage:
         """Fetch an HTML or plain-text page, obeying robots.txt."""
         url = strip_fragment(url)
         self.check_url(url)
         if not self.robots_allows(url):
-            raise RobotsDisallowedError("The site's robots.txt does not allow fetching this page.")
+            raise RobotsDisallowedError("이 사이트의 robots.txt가 이 페이지를 가져가지 말라고 요청하고 있습니다.")
         status, final_url, content_type, body = self._get(url, allowed_types=PAGE_TYPES)
         if status != 200:
-            raise FetchError(f"The page answered with HTTP {status}.")
+            raise FetchError(_status_message(status))
         return FetchedPage(url=final_url, content_type=content_type, body=body)
 
     def get_json(self, url: str, params: dict[str, str | int]) -> Any:
@@ -138,13 +180,21 @@ class Fetcher:
         own usage rules (Wikipedia's even disallows /w/ in robots.txt while
         inviting API use)."""
         full_url = url + "?" + urlencode(params)
-        status, _, _, body = self._get(full_url, allowed_types=("application/json",))
+        for attempt in (1, 2):
+            status, headers, body = self._get_with_headers(full_url, allowed_types=("application/json",))
+            if status not in (429, 503):
+                break
+            # "Too many requests" / "overloaded": the site says how long to wait.
+            wait = _retry_after_seconds(headers.get("retry-after"))
+            if attempt == 2 or wait > MAX_RETRY_WAIT:
+                raise RateLimitedError(wait)
+            self.sleep(wait)  # short wait: be patient once, then try again
         if status != 200:
-            raise FetchError(f"The API answered with HTTP {status}.")
+            raise FetchError(f"API가 오류로 응답했습니다 (HTTP {status}).")
         try:
             return json.loads(body)
         except ValueError as exc:
-            raise FetchError("The API returned invalid JSON.") from exc
+            raise FetchError("API 응답을 읽을 수 없습니다.") from exc
 
     def robots_allows(self, url: str) -> bool:
         """Follow RFC 9309: 4xx robots.txt -> allow all, 5xx or unreachable -> allow none."""
@@ -166,51 +216,87 @@ class Fetcher:
 
     def _get(self, url: str, allowed_types: tuple[str, ...] | None) -> tuple[int, str, str, bytes]:
         """GET with manual redirects so each hop is checked. Returns (status, url, type, body)."""
+        status, final_url, content_type, _, body = self._request(url, allowed_types)
+        return status, final_url, content_type, body
+
+    def _get_with_headers(
+        self, url: str, allowed_types: tuple[str, ...] | None
+    ) -> tuple[int, httpx.Headers, bytes]:
+        status, _, _, headers, body = self._request(url, allowed_types)
+        return status, headers, body
+
+    def _request(
+        self, url: str, allowed_types: tuple[str, ...] | None
+    ) -> tuple[int, str, str, httpx.Headers, bytes]:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
             self.check_url(current)
             try:
                 with self.client.stream(
-                    "GET", current, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, follow_redirects=False
+                    "GET", current, headers={"User-Agent": self.user_agent}, timeout=TIMEOUT, follow_redirects=False
                 ) as response:
                     if response.is_redirect:
                         location = response.headers.get("location")
                         if not location:
-                            raise FetchError("Redirect without a Location header.")
+                            raise FetchError("사이트가 이동할 주소 없이 리다이렉트했습니다.")
                         current = strip_fragment(urljoin(current, location))
                         continue
                     content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
                     if response.status_code == 200 and allowed_types and content_type not in allowed_types:
-                        raise FetchError(f"Unsupported content type {content_type or 'unknown'!r}; expected a web page.")
+                        raise FetchError(f"웹 페이지가 아닙니다 (content type: {content_type or '알 수 없음'}).")
                     body = _read_limited(response.iter_bytes(), response.headers.get("content-length"))
-                    return response.status_code, current, content_type, body
+                    return response.status_code, current, content_type, response.headers, body
             except httpx.TimeoutException as exc:
-                raise FetchError("The site took too long to answer.") from exc
+                raise FetchError("사이트가 너무 오래 응답하지 않습니다 (10초 초과).") from exc
             except httpx.HTTPError as exc:
-                raise FetchError(f"Could not connect to the site ({type(exc).__name__}).") from exc
-        raise FetchError("Too many redirects.")
+                raise FetchError(f"사이트에 접속할 수 없습니다 ({type(exc).__name__}).") from exc
+        raise FetchError("리다이렉트가 너무 많습니다.")
+
+
+def _retry_after_seconds(value: str | None) -> float:
+    """Retry-After is usually a number of seconds. If it's missing (or a date),
+    Wikimedia's guidance is to wait at least five seconds."""
+    if value and value.strip().isdigit():
+        return float(value.strip())
+    return 5.0
+
+
+def _status_message(status: int) -> str:
+    """Explain an HTTP error status in words a user can act on."""
+    if status in (401, 403):
+        return (
+            f"사이트가 접근을 거부했습니다 (HTTP {status}). "
+            "로그인이 필요한 페이지이거나, 프로그램의 접속을 막는 사이트일 수 있습니다."
+        )
+    if status == 404:
+        return "페이지가 없습니다 (HTTP 404). 주소를 확인하세요."
+    if status == 429:
+        return "요청이 너무 많다며 사이트가 거부했습니다 (HTTP 429). 잠시 후 다시 시도하세요."
+    if status >= 500:
+        return f"사이트에 오류가 있습니다 (HTTP {status}). 잠시 후 다시 시도하세요."
+    return f"사이트가 오류로 응답했습니다 (HTTP {status})."
 
 
 def _read_limited(chunks: Iterator[bytes], content_length: str | None) -> bytes:
     if content_length and content_length.isdigit() and int(content_length) > MAX_BYTES:
-        raise FetchError("The page is too large.")
+        raise FetchError("페이지가 너무 큽니다 (5MB 초과).")
     # Content-Length can be missing or wrong, so also count while reading.
     received = bytearray()
     for chunk in chunks:
         received += chunk
         if len(received) > MAX_BYTES:
-            raise FetchError("The page is too large.")
+            raise FetchError("페이지가 너무 큽니다 (5MB 초과).")
     return bytes(received)
 
 
 @contextmanager
-def open_fetcher() -> Iterator[Fetcher]:
-    """`with open_fetcher() as f:` — a Fetcher with a real HTTP client, closed afterwards."""
+def open_fetcher(user_agent: str = USER_AGENT) -> Iterator[Fetcher]:
+    """`with open_fetcher(ua) as f:` — a Fetcher with a real HTTP client, closed afterwards."""
     with httpx.Client() as client:
-        yield Fetcher(client)
+        yield Fetcher(client, user_agent=user_agent)
 
 
-def get_fetcher() -> Iterator[Fetcher]:
+def get_fetcher(settings: Annotated[Settings, Depends(get_settings)]) -> Iterator[Fetcher]:
     """FastAPI dependency: a Fetcher for the duration of one request."""
-    with open_fetcher() as fetcher:
+    with open_fetcher(build_user_agent(settings.contact)) as fetcher:
         yield fetcher

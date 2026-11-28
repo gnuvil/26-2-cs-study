@@ -1,0 +1,44 @@
+{#- One collect job. While it's running, this element asks the server for a
+    fresh copy of itself every second and replaces itself with the answer.
+    Once the answer is "done" or "failed", the new copy has no hx-trigger,
+    so the polling stops by itself. -#}
+<section id="job" class="card job"
+  {% if job.status == "running" %}
+    hx-get="/admin/ui/collect/{{ job.id }}" hx-trigger="every 1s" hx-swap="outerHTML"
+  {% endif %}>
+  <h2>‘{{ job.keyword }}’ 수집
+    <span class="badge status-{{ job.status }}">{{ {"running": "수집 중", "done": "완료", "failed": "실패"}[job.status] }}</span>
+  </h2>
+
+  {% if message %}<p class="flash {{ 'ok' if ok else 'error' }}" role="status">{{ message }}</p>{% endif %}
+
+  {% if job.status == "running" %}
+    <p class="hint">위키백과에서 문서를 모으는 중입니다… (보통 몇 초 걸립니다)</p>
+  {% elif job.status == "failed" %}
+    <p class="flash error">{{ job.error }}</p>
+  {% elif not job.candidates %}
+    <p class="hint">찾은 문서가 없습니다. 다른 키워드로 시도해 보세요.</p>
+  {% else %}
+    <form hx-post="/admin/ui/collect/{{ job.id }}/accept" hx-target="#job" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <ul class="candidates">
+      {% for c in job.candidates %}
+        {% set saved = c.status == "accepted" or c.saved_document_id %}
+        <li class="candidate {{ 'saved' if saved }}">
+          <label>
+            <input type="checkbox" name="candidate_ids" value="{{ c.id }}" {% if saved %}disabled{% endif %}>
+            <strong>{{ c.title }}</strong>
+          </label>
+          <p class="summary">{{ c.summary }}</p>
+          <p class="meta">
+            <a href="{{ c.url }}" target="_blank" rel="noopener">원문</a>
+            {% if saved %}
+              <a class="badge status-done" href="/admin/doc/{{ c.saved_document_id }}">저장됨</a>
+            {% endif %}
+          </p>
+        </li>
+      {% endfor %}
+      </ul>
+      <button type="submit">선택한 문서 저장<span class="htmx-indicator"> 중… (문서마다 본문을 가져와서 조금 걸립니다)</span></button>
+    </form>
+  {% endif %}
+</section>

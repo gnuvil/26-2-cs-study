@@ -5,13 +5,39 @@ Every function takes an open connection, so tests and future callers
 """
 
 import sqlite3
+from urllib.parse import urlsplit
 
 from lym_gnuvil.schemas import PREVIEW_LENGTH, Document, DocumentPage, DocumentSummary, SourceType
 from lym_gnuvil.text import normalize
 
 
+EXCERPT_LENGTH = 300
+
+
 class DuplicateSourceURLError(Exception):
     """A document with the same source_url is already stored."""
+
+
+def is_fully_public(document: Document) -> bool:
+    """May anyone read this document in full?
+
+    Yes for the admin's own writing (typed in or uploaded) and for Wikipedia
+    (CC BY-SA: free to republish with attribution). Other pages fetched from
+    the web belong to their authors: the public gets an excerpt and a link to
+    the original, like a search engine, not a copy.
+    """
+    if document.source_type in ("manual", "upload"):
+        return True
+    host = urlsplit(document.source_url or "").hostname or ""
+    return host.endswith(".wikipedia.org")
+
+
+def public_view(document: Document) -> Document:
+    """The document as a non-admin visitor may see it."""
+    if is_fully_public(document) or len(document.content) <= EXCERPT_LENGTH:
+        return document
+    excerpt = document.content[:EXCERPT_LENGTH].rstrip() + "…"
+    return document.model_copy(update={"content": excerpt, "content_truncated": True})
 
 
 def create_document(

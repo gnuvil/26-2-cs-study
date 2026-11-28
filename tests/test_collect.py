@@ -10,6 +10,7 @@ from lym_gnuvil.db import connect, init_db
 from lym_gnuvil.main import app
 from lym_gnuvil.routers.collect import get_collector
 from lym_gnuvil.services import collector as collector_service
+from lym_gnuvil.services.fetcher import get_fetcher
 from lym_gnuvil.services.providers import wikipedia
 from lym_gnuvil.text import summarize
 
@@ -22,11 +23,14 @@ from .fakewiki import API_URL, QUANTUM_ARTICLES, FakeWikipedia
 def wiki(client: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeWikipedia:
     """Route the collector to a fake Wikipedia, with no delay between requests."""
     monkeypatch.setattr(wikipedia, "REQUEST_INTERVAL", 0)
+    monkeypatch.setattr(wikipedia, "UNIDENTIFIED_INTERVAL", 0)
     fake_wiki = FakeWikipedia(list(QUANTUM_ARTICLES))
-    web = FakeWeb()
-    web.api(API_URL, fake_wiki)
+    fake_web = FakeWeb()
+    fake_web.api(API_URL, fake_wiki)
+    # accept() fetches full text with the request's fetcher -> same fake web
+    app.dependency_overrides[get_fetcher] = fake_web.fetcher
     app.dependency_overrides[get_collector] = lambda: collector_service.Collector(
-        db_path, lambda: nullcontext(web.fetcher())
+        db_path, lambda: nullcontext(fake_web.fetcher())
     )
     return fake_wiki
 
@@ -90,7 +94,6 @@ def test_candidate_summary_is_short(client: TestClient, wiki: FakeWikipedia):
     candidate = job_detail(client, start(client)["id"])["candidates"][0]
     assert candidate["summary"].startswith("양자 컴퓨터는")
     assert "네 번째 문장" not in candidate["summary"]  # at most three sentences
-    assert candidate["content_length"] > len(candidate["summary"])
 
 
 def test_max_results_is_passed_on(client: TestClient, wiki: FakeWikipedia):
@@ -105,10 +108,10 @@ def test_no_results(client: TestClient, wiki: FakeWikipedia):
 
 
 def test_source_outage_marks_job_failed(client: TestClient, wiki: FakeWikipedia):
-    wiki.fail_with = 503
+    wiki.fail_with = 500
     detail = job_detail(client, start(client)["id"])
     assert detail["status"] == "failed"
-    assert "503" in detail["error"]
+    assert "500" in detail["error"]
     assert detail["finished_at"] is not None
 
 
@@ -119,7 +122,7 @@ def test_unexpected_crash_marks_job_failed(client: TestClient, wiki: FakeWikiped
     monkeypatch.setattr(wikipedia.WikipediaProvider, "collect", boom)
     detail = job_detail(client, start(client)["id"])
     assert detail["status"] == "failed"
-    assert detail["error"] == "Unexpected error while collecting."  # no internals leaked
+    assert detail["error"] == collector_service.UNEXPECTED  # no internals leaked
 
 
 # --- accepting edge cases -------------------------------------------------
@@ -131,7 +134,7 @@ def test_accepting_twice_is_skipped(client: TestClient, wiki: FakeWikipedia):
     accept(client, job["id"], [candidate_id])
     result = accept(client, job["id"], [candidate_id, candidate_id])
     assert result["accepted"] == []
-    assert result["skipped"] == [{"candidate_id": candidate_id, "reason": "already_accepted"}]
+    assert result["skipped"] == [{"candidate_id": candidate_id, "reason": "already_accepted", "message": None}]
 
 
 def test_page_saved_by_an_earlier_job_is_flagged_and_skipped(client: TestClient, wiki: FakeWikipedia):
@@ -146,7 +149,7 @@ def test_page_saved_by_an_earlier_job_is_flagged_and_skipped(client: TestClient,
     assert again["saved_document_id"] == saved  # the UI can show "already saved"
 
     result = accept(client, second_job["id"], [again["id"]])
-    assert result["skipped"] == [{"candidate_id": again["id"], "reason": "already_saved"}]
+    assert result["skipped"] == [{"candidate_id": again["id"], "reason": "already_saved", "message": None}]
 
 
 def test_candidates_from_another_job_are_not_found(client: TestClient, wiki: FakeWikipedia):
@@ -257,3 +260,80 @@ def test_summarize_respects_max_chars():
 
 def test_summarize_flattens_whitespace():
     assert summarize("줄\n바꿈이   있는\n글.") == "줄 바꿈이 있는 글."
+
+
+# --- rate limits (regression: HTTP 429 from Wikipedia, 2026-11-28) ----------
+# Wikimedia allows clients without contact details only 10 requests/minute.
+# Collecting used to send 1 search + 1 request per candidate, and failed.
+
+
+def test_collecting_sends_a_single_request(client: TestClient, wiki: FakeWikipedia):
+    detail = job_detail(client, start(client, "양자", max_results=10)["id"])
+    assert len(detail["candidates"]) == 3
+    assert len(wiki.requests) == 1  # just the search; no full texts yet
+
+
+def test_full_text_is_fetched_only_for_picked_candidates(client: TestClient, wiki: FakeWikipedia):
+    job = start(client)
+    first = job_detail(client, job["id"])["candidates"][0]
+    accept(client, job["id"], [first["id"]])
+    assert wiki.full_text_requests == ["양자 컴퓨터"]
+
+
+def test_rate_limit_while_accepting_keeps_what_was_saved(client: TestClient, wiki: FakeWikipedia):
+    job = start(client)  # request 1
+    ids = [c["id"] for c in job_detail(client, job["id"])["candidates"]]
+    wiki.limit_after = 2  # the search + one full text, then 429
+
+    result = accept(client, job["id"], ids)
+    assert len(result["accepted"]) == 1
+    assert [s["reason"] for s in result["skipped"]] == ["rate_limited", "rate_limited"]
+    assert "38초 뒤에 다시 시도하세요" in result["skipped"][0]["message"]
+    assert len(wiki.requests) == 3  # stopped asking after the first refusal
+
+    wiki.limit_after = None  # a minute later: the rest can be saved
+    retry = accept(client, job["id"], ids)
+    assert len(retry["accepted"]) == 2
+    assert retry["skipped"][0]["reason"] == "already_accepted"
+
+
+def test_already_saved_page_is_not_fetched_again(client: TestClient, wiki: FakeWikipedia):
+    first_job = start(client)
+    accept(client, first_job["id"], [job_detail(client, first_job["id"])["candidates"][0]["id"]])
+    second_job = start(client)
+    again = job_detail(client, second_job["id"])["candidates"][0]
+    before = len(wiki.full_text_requests)
+    accept(client, second_job["id"], [again["id"]])
+    assert len(wiki.full_text_requests) == before
+
+
+def test_rate_limit_on_search_fails_job_with_wait_time(client: TestClient, wiki: FakeWikipedia):
+    wiki.limit_after = 0
+    detail = job_detail(client, start(client)["id"])
+    assert detail["status"] == "failed"
+    assert "38초 뒤에 다시 시도하세요" in detail["error"]
+
+
+def test_rate_limit_message_in_the_page(client: TestClient, wiki: FakeWikipedia):
+    job = start(client)
+    ids = [c["id"] for c in job_detail(client, job["id"])["candidates"]]
+    wiki.limit_after = 1  # every full-text request is refused
+    page = client.post(f"/admin/ui/collect/{job['id']}/accept", data={"candidate_ids": ids}, auth=ADMIN_AUTH).text
+    assert "0개 문서를 저장했습니다" in page
+    assert "3개는 저장하지 못했습니다" in page and "38초" in page
+    assert "flash error" in page
+
+
+def test_request_spacing_depends_on_contact_details(monkeypatch):
+    import httpx
+
+    from lym_gnuvil.services.fetcher import Fetcher, build_user_agent
+
+    monkeypatch.setattr(wikipedia, "REQUEST_INTERVAL", 0.3)
+    monkeypatch.setattr(wikipedia, "UNIDENTIFIED_INTERVAL", 6.5)
+    client = httpx.Client()
+    anonymous = wikipedia.WikipediaProvider(Fetcher(client))
+    identified = wikipedia.WikipediaProvider(Fetcher(client, user_agent=build_user_agent("me@example.com")))
+    assert anonymous.interval == 6.5  # stay under 10 requests/minute
+    assert identified.interval == 0.3
+    client.close()

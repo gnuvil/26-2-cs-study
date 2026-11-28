@@ -23,19 +23,20 @@ from lym_gnuvil.schemas import (
     SkippedItem,
 )
 from lym_gnuvil.services import documents
-from lym_gnuvil.services.fetcher import Fetcher, FetchError
+from lym_gnuvil.services.fetcher import Fetcher, FetchError, RateLimitedError
 from lym_gnuvil.services.providers import make_provider
 
 logger = logging.getLogger(__name__)
 
 FetcherFactory = Callable[[], AbstractContextManager[Fetcher]]
 
-INTERRUPTED = "Interrupted: the server restarted while collecting."
+INTERRUPTED = "수집 중에 서버가 재시작되어 중단되었습니다."
+UNEXPECTED = "수집 중 예상하지 못한 오류가 발생했습니다."
 
 
 class JobAlreadyRunningError(Exception):
     def __init__(self, job_id: int):
-        super().__init__(f"Job {job_id} is still running.")
+        super().__init__(f"{job_id}번 수집 작업이 아직 진행 중입니다. 끝난 뒤에 다시 시도하세요.")
         self.job_id = job_id
 
 
@@ -90,7 +91,7 @@ def get_job_detail(conn: sqlite3.Connection, job_id: int) -> CollectJobDetail | 
         return None
     rows = conn.execute(
         """
-        SELECT c.id, c.rank, c.url, c.title, c.summary, length(c.content) AS content_length, c.status,
+        SELECT c.id, c.rank, c.url, c.title, c.summary, c.status,
                COALESCE(c.document_id, d.id) AS saved_document_id
         FROM candidates c
         LEFT JOIN documents d ON d.source_url = c.url   -- "is this page already saved?"
@@ -139,7 +140,7 @@ class Collector:
             # A background task has nobody to report an error to: log it,
             # and record a failure so the job doesn't stay "running" forever.
             logger.exception("Collect job %s crashed", job_id)
-            _finish(conn, job_id, "failed", error="Unexpected error while collecting.")
+            _finish(conn, job_id, "failed", error=UNEXPECTED)
         finally:
             conn.close()
 
@@ -154,9 +155,11 @@ class Collector:
             for rank, page in enumerate(pages, start=1):
                 conn.execute(
                     # OR IGNORE: skip a URL the provider returned twice.
+                    # `content` holds the preview for now; the full text is
+                    # fetched in accept(), only for the pages the user picks.
                     "INSERT OR IGNORE INTO candidates (job_id, rank, url, title, summary, content) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
-                    (job_id, rank, page.url, page.title, page.summary, page.content),
+                    (job_id, rank, page.url, page.title, page.summary, page.preview),
                 )
         _finish(conn, job_id, "done")
 
@@ -172,16 +175,29 @@ def _finish(conn: sqlite3.Connection, job_id: int, status: str, error: str | Non
 # --- accepting candidates -------------------------------------------------
 
 
-def accept(conn: sqlite3.Connection, job_id: int, candidate_ids: list[int]) -> AcceptResult | None:
-    """Turn the picked candidates into documents. None if the job doesn't exist."""
+def accept(
+    conn: sqlite3.Connection,
+    job_id: int,
+    candidate_ids: list[int],
+    fetcher: Fetcher,
+    wikipedia_language: str = "ko",
+) -> AcceptResult | None:
+    """Fetch the full text of the picked candidates and save them as documents.
+
+    Returns None if the job doesn't exist. If the source starts refusing
+    requests (rate limit), stops there: what was saved stays saved, and the
+    rest are reported as skipped so the user can retry them later.
+    """
     job = get_job(conn, job_id)
     if job is None:
         return None
     if job.status != "done":
-        raise JobNotReadyError(f"Job {job_id} is {job.status}, not done.")
+        raise JobNotReadyError(f"{job_id}번 수집 작업이 아직 끝나지 않았습니다 ({job.status}).")
+    provider = make_provider(job.provider, fetcher, wikipedia_language=wikipedia_language)
 
     accepted: list[AcceptedItem] = []
     skipped: list[SkippedItem] = []
+    rate_limited: RateLimitedError | None = None
     for candidate_id in dict.fromkeys(candidate_ids):  # drop repeats, keep order
         row = conn.execute(
             "SELECT url, title, content, status FROM candidates WHERE id = ? AND job_id = ?",
@@ -193,11 +209,30 @@ def accept(conn: sqlite3.Connection, job_id: int, candidate_ids: list[int]) -> A
         if row["status"] == "accepted":
             skipped.append(SkippedItem(candidate_id=candidate_id, reason="already_accepted"))
             continue
+        if documents.find_by_source_url(conn, row["url"]) is not None:
+            # Checked before fetching: don't spend a request on a page we have.
+            skipped.append(SkippedItem(candidate_id=candidate_id, reason="already_saved"))
+            continue
+        if rate_limited:
+            skipped.append(SkippedItem(candidate_id=candidate_id, reason="rate_limited", message=str(rate_limited)))
+            continue
+        try:
+            content = provider.fetch_content(row["url"], row["title"]) or row["content"]
+        except RateLimitedError as exc:
+            rate_limited = exc
+            skipped.append(SkippedItem(candidate_id=candidate_id, reason="rate_limited", message=str(exc)))
+            continue
+        except FetchError as exc:
+            skipped.append(SkippedItem(candidate_id=candidate_id, reason="fetch_failed", message=str(exc)))
+            continue
+        if not content.strip():
+            skipped.append(SkippedItem(candidate_id=candidate_id, reason="fetch_failed", message="본문이 비어 있습니다."))
+            continue
         try:
             document = documents.create_document(
-                conn, title=row["title"], content=row["content"], source_type="collect", source_url=row["url"]
+                conn, title=row["title"], content=content, source_type="collect", source_url=row["url"]
             )
-        except documents.DuplicateSourceURLError:
+        except documents.DuplicateSourceURLError:  # saved by another request meanwhile
             skipped.append(SkippedItem(candidate_id=candidate_id, reason="already_saved"))
             continue
         with conn:

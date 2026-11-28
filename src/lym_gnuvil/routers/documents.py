@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Response, Up
 
 from lym_gnuvil.db import DB
 from lym_gnuvil.schemas import MAX_TITLE_LENGTH, Document, DocumentCreate, DocumentFromURL, DocumentPage
-from lym_gnuvil.security import AdminOnly
+from lym_gnuvil.security import AdminOnly, IsAdmin
 from lym_gnuvil.services import documents as service
-from lym_gnuvil.services.extractor import ExtractionError, extract
-from lym_gnuvil.services.fetcher import Fetcher, FetchError, get_fetcher, strip_fragment
-from lym_gnuvil.services.uploads import MAX_UPLOAD_BYTES, UploadError, parse_upload
+from lym_gnuvil.services import registration
+from lym_gnuvil.services.fetcher import Fetcher, get_fetcher
+from lym_gnuvil.services.uploads import MAX_UPLOAD_BYTES
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -36,10 +36,9 @@ def upload_document(
     # Never call file.read() without a limit on user uploads.
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     try:
-        doc_title, content = parse_upload(file.filename or "", data, title)
-    except UploadError as exc:
+        return registration.register_upload(conn, file.filename or "", data, title)
+    except registration.RegistrationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    return service.create_document(conn, title=doc_title, content=content, source_type="upload")
 
 
 @router.post("/from-url", status_code=status.HTTP_201_CREATED, dependencies=[AdminOnly])
@@ -51,36 +50,12 @@ def create_document_from_url(
     """Fetch a web page, keep only its main text, and register it.
 
     Private/local addresses are refused, and the site's robots.txt is respected.
+    Naver Blog addresses are read through their mobile version.
     """
-    url = strip_fragment(str(body.url))
-    _reject_duplicate(conn, url)  # check before spending time on the fetch
     try:
-        page = fetcher.fetch_page(url)
-        extracted = extract(page)
-    except (FetchError, ExtractionError) as exc:
+        return registration.register_url(conn, fetcher, str(body.url), body.title)
+    except registration.RegistrationError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    if page.url != url:
-        _reject_duplicate(conn, page.url)  # redirected to a page we already have
-
-    try:
-        return service.create_document(
-            conn,
-            title=(body.title or "").strip() or extracted.title,
-            content=extracted.text,
-            source_type="url",
-            source_url=page.url,
-        )
-    except service.DuplicateSourceURLError as exc:  # saved by someone else meanwhile
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This URL is already saved.") from exc
-
-
-def _reject_duplicate(conn: DB, url: str) -> None:
-    existing = service.find_by_source_url(conn, url)
-    if existing is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"This URL is already saved as document {existing}.",
-        )
 
 
 @router.get("")
@@ -94,16 +69,18 @@ def list_documents(
 
 
 @router.get("/{document_id}")
-def get_document(document_id: int, conn: DB) -> Document:
+def get_document(document_id: int, conn: DB, admin: IsAdmin) -> Document:
+    """One document. Pages fetched from other sites show only an excerpt
+    (`content_truncated: true`) unless the admin password is sent."""
     document = service.get_document(conn, document_id)
     if document is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-    return document
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="문서를 찾을 수 없습니다.")
+    return document if admin else service.public_view(document)
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[AdminOnly])
 def delete_document(document_id: int, conn: DB) -> Response:
     """Delete a document. Requires the admin password."""
     if not service.delete_document(conn, document_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="문서를 찾을 수 없습니다.")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
