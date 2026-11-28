@@ -31,10 +31,14 @@ class FakeWeb:
     def resolve(self, host: str, port: int) -> list[str]:
         return self.dns.get(host, [PUBLIC_IP])
 
+    def api(self, url: str, handler: Callable[[httpx.Request], httpx.Response]) -> None:
+        """Serve every request to `url` (any query string) with `handler`."""
+        self.pages[url] = handler
+
     def _handle(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         self.requested.append(url)
-        page = self.pages.get(url)
+        page = self.pages.get(url) or self.pages.get(url.split("?")[0])
         if page is None:
             return httpx.Response(404, text="not found")
         return page(request) if callable(page) else page

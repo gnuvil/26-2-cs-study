@@ -78,3 +78,65 @@ class SearchResult(BaseModel):
     limit: int
     offset: int
     results: list[SearchHit]
+
+
+# --- collecting (M4) ------------------------------------------------------
+
+ProviderName = Literal["wikipedia"]  # add "naver" here when it exists
+JobStatus = Literal["running", "done", "failed"]
+MAX_COLLECT_RESULTS = 20
+
+
+class CollectRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    keyword: str = Field(min_length=1, max_length=100, examples=["양자컴퓨터"])
+    provider: ProviderName = "wikipedia"
+    max_results: int = Field(default=10, ge=1, le=MAX_COLLECT_RESULTS)
+
+
+class CollectJob(BaseModel):
+    id: int
+    keyword: str
+    provider: ProviderName
+    max_results: int
+    status: JobStatus
+    error: str | None
+    created_at: str
+    finished_at: str | None
+    candidate_count: int
+
+
+class Candidate(BaseModel):
+    id: int
+    rank: int
+    url: str
+    title: str
+    summary: str
+    content_length: int  # characters of full text that would be saved
+    status: Literal["pending", "accepted"]
+    # Set when a document with this URL already exists (saved now or earlier).
+    saved_document_id: int | None
+
+
+class CollectJobDetail(CollectJob):
+    candidates: list[Candidate]
+
+
+class AcceptRequest(BaseModel):
+    candidate_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+class AcceptedItem(BaseModel):
+    candidate_id: int
+    document_id: int
+
+
+class SkippedItem(BaseModel):
+    candidate_id: int
+    reason: Literal["not_found", "already_accepted", "already_saved"]
+
+
+class AcceptResult(BaseModel):
+    accepted: list[AcceptedItem]
+    skipped: list[SkippedItem]

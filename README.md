@@ -46,6 +46,21 @@ docker compose down            # 중지 (데이터 볼륨은 유지)
 | GET | `/documents/{id}` | 상세 | |
 | DELETE | `/documents/{id}` | 삭제 | ✅ |
 | GET | `/search?q=...&limit=10&offset=0` | 검색 (관련도순, 매칭 부분 `<mark>` 표시) | |
+| POST | `/collect` | 키워드 수집 시작 `{keyword, max_results?}` → 바로 `running` 상태로 응답 | ✅ |
+| GET | `/collect` | 최근 수집 작업 20개 | ✅ |
+| GET | `/collect/{id}` | 진행 상태 + 후보(제목, 요약, URL) | ✅ |
+| POST | `/collect/{id}/accept` | 고른 후보를 문서로 저장 `{candidate_ids: [...]}` | ✅ |
+
+### 키워드 수집 사용법
+
+1. `POST /collect` 에 `{"keyword": "양자컴퓨터"}` → 응답의 `id` 를 기억
+2. `GET /collect/{id}` 를 `status` 가 `done` 이 될 때까지 몇 초 간격으로 다시 조회 (실패하면 `failed` + `error`)
+3. 후보의 `summary` 를 보고 고른 `id` 들을 `POST /collect/{id}/accept` 에 `{"candidate_ids": [1, 3]}` 로 보냄
+4. 이제 그 문서들이 검색됩니다. 고르지 않은 후보는 검색에 나오지 않습니다.
+
+- 출처는 지금은 한국어 위키백과만 지원합니다 (`GNUVIL_WIKIPEDIA_LANGUAGE` 로 언어 변경 가능, 예: `en`).
+- 동음이의어 문서는 후보에서 빠집니다. 이미 저장된 페이지는 `saved_document_id` 로 표시되고 다시 저장되지 않습니다.
+- 수집은 한 번에 하나씩만 돌아갑니다. 수집 중에 서버가 재시작되면 그 작업은 `failed` 로 표시됩니다.
 
 ### URL 등록 규칙
 

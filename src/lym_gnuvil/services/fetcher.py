@@ -14,10 +14,13 @@ connecting to the checked IP directly, which is more involved.
 """
 
 import ipaddress
+import json
 import socket
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from typing import Any
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -129,6 +132,20 @@ class Fetcher:
             raise FetchError(f"The page answered with HTTP {status}.")
         return FetchedPage(url=final_url, content_type=content_type, body=body)
 
+    def get_json(self, url: str, params: dict[str, str | int]) -> Any:
+        """Call a JSON API (e.g. Wikipedia's). Same safety checks, no robots.txt:
+        robots.txt is meant for crawlers reading pages, and APIs publish their
+        own usage rules (Wikipedia's even disallows /w/ in robots.txt while
+        inviting API use)."""
+        full_url = url + "?" + urlencode(params)
+        status, _, _, body = self._get(full_url, allowed_types=("application/json",))
+        if status != 200:
+            raise FetchError(f"The API answered with HTTP {status}.")
+        try:
+            return json.loads(body)
+        except ValueError as exc:
+            raise FetchError("The API returned invalid JSON.") from exc
+
     def robots_allows(self, url: str) -> bool:
         """Follow RFC 9309: 4xx robots.txt -> allow all, 5xx or unreachable -> allow none."""
         parts = urlsplit(url)
@@ -186,7 +203,14 @@ def _read_limited(chunks: Iterator[bytes], content_length: str | None) -> bytes:
     return bytes(received)
 
 
-def get_fetcher() -> Iterator[Fetcher]:
-    """FastAPI dependency: a Fetcher with a real HTTP client, closed after the request."""
+@contextmanager
+def open_fetcher() -> Iterator[Fetcher]:
+    """`with open_fetcher() as f:` — a Fetcher with a real HTTP client, closed afterwards."""
     with httpx.Client() as client:
         yield Fetcher(client)
+
+
+def get_fetcher() -> Iterator[Fetcher]:
+    """FastAPI dependency: a Fetcher for the duration of one request."""
+    with open_fetcher() as fetcher:
+        yield fetcher

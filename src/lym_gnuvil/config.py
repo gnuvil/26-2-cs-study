@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # Relative paths resolve against the working directory:
     # ./data/gnuvil.db locally, /code/data/gnuvil.db in Docker (the volume).
     db_path: Path = Path("data/gnuvil.db")
+
+    # Which Wikipedia to collect from: "ko" -> ko.wikipedia.org, "en" -> en.wikipedia.org
+    wikipedia_language: str = Field(default="ko", pattern=r"^[a-z]{2,3}(-[a-z]+)?$")
 
     # Password for write endpoints. When unset, all writes are refused.
     admin_password: SecretStr | None = None

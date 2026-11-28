@@ -46,6 +46,34 @@ CREATE TRIGGER IF NOT EXISTS documents_au AFTER UPDATE ON documents BEGIN
     VALUES ('delete', old.id, old.title, old.content);
     INSERT INTO documents_fts (rowid, title, content) VALUES (new.id, new.title, new.content);
 END;
+
+-- One row per "collect documents about <keyword>" request.
+CREATE TABLE IF NOT EXISTS collect_jobs (
+    id          INTEGER PRIMARY KEY,
+    keyword     TEXT NOT NULL,
+    provider    TEXT NOT NULL,
+    max_results INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed')),
+    error       TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at TEXT
+);
+
+-- Pages a job found, waiting for the user to pick. Kept apart from
+-- documents so unpicked pages never show up in search results.
+CREATE TABLE IF NOT EXISTS candidates (
+    id          INTEGER PRIMARY KEY,
+    job_id      INTEGER NOT NULL REFERENCES collect_jobs (id) ON DELETE CASCADE,
+    rank        INTEGER NOT NULL,          -- 1 = best match according to the provider
+    url         TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    summary     TEXT NOT NULL,
+    content     TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted')),
+    document_id INTEGER REFERENCES documents (id) ON DELETE SET NULL,
+    UNIQUE (job_id, url)
+);
+CREATE INDEX IF NOT EXISTS candidates_job ON candidates (job_id, rank);
 """
 
 
